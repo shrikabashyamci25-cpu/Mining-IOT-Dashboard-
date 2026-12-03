@@ -689,6 +689,21 @@ async function dispatchHelp() {
 }
 document.querySelectorAll(".js-help").forEach((b) => b.addEventListener("click", dispatchHelp));
 
+// "Test fall alert": V5=1 makes the wearable raise a real fall alarm (buzzer, OLED, alerts here)
+$("testFallBtn").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    if (DEMO) demo.fall = 1;
+    else await writeBlynk({ [PIN.fall]: 1 });
+    showHelpToast("Test fall sent to the wearable", "Clear it with Help Dispatched, or hold the SOS button for 3 s.");
+  } catch (err) {
+    showHelpToast("Could not reach Blynk", err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // =====================================================================
 // 8) Pages + sidebar (hash links: #overview, #vitals, #location, ...)
 // =====================================================================

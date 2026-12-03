@@ -190,6 +190,11 @@ svg.lucide { width: 18px; height: 18px; stroke-width: 2; flex-shrink: 0; }
 .help-btn span { flex: 1; text-align: left; }
 .help-btn:hover { filter: brightness(1.08); }
 .help-btn:disabled { opacity: .6; cursor: wait; }
+.test-btn { width: 100%; margin-top: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px;
+  border-radius: 10px; border: 1px solid rgba(245,158,11,.55); background: rgba(245,158,11,.08); color: #fbbf24; font-weight: 600; cursor: pointer; }
+.test-btn svg.lucide { width: 18px; height: 18px; }
+.test-btn:hover { background: rgba(245,158,11,.16); }
+.test-btn:disabled { opacity: .6; cursor: wait; }
 .help-btn.urgent { animation: nudge 1.2s infinite; }
 
 .help-toast { margin-top: 12px; display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px;

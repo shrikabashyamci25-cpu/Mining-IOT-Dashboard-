@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -240,6 +240,9 @@
         </div>
         <button class="help-btn js-help" id="helpBtn">
           <i data-lucide="ambulance"></i><span>Help Dispatched</span><i data-lucide="chevron-right" class="chev"></i>
+        </button>
+        <button class="test-btn" id="testFallBtn" title="Makes the wearable raise a fall alarm, to check buzzer, OLED and alerts">
+          <i data-lucide="flask-conical"></i><span>Test fall alert</span>
         </button>
       </article>
     </section>
@@ -542,6 +545,6 @@
 
   <!-- config.js holds your private Blynk token and is not committed to git. See config.example.js -->
   <script src="config.js?v=7"></script>
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>

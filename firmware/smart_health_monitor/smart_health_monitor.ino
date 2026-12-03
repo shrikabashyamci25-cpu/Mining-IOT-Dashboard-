@@ -53,7 +53,8 @@ const char WIFI_PASS[] = WIFI_PASS_VALUE;
 const char *USER = "W01";
 const unsigned long SEND_MS = 2000;      // how often readings go to Blynk
 const uint32_t FINGER_IR = 50000;        // IR level that means a finger is on the MAX30102
-const float FREE_FALL_G = 0.4;           // fall = free fall (below this) ...
+const int MAX_HR = 120;                  // prototype: heart rates above this are ignored as noise (use 180 for real use)
+const float FREE_FALL_G = 0.4;          // fall = free fall (below this) ...
 const float IMPACT_G = 2.5;              // ... followed by an impact (above this)
 const unsigned long FALL_WINDOW_MS = 800;
 const unsigned long CANCEL_HOLD_MS = 3000; // hold the SOS button this long to cancel a false alarm
@@ -87,6 +88,24 @@ unsigned long lastGoodPulse = 0;
 uint32_t lastIr = 0;      // raw IR level, printed so finger contact can be checked
 float lastG = 0;          // total acceleration in g, printed so the MPU6050 can be checked
 
+// The algorithm jumps from one window to the next, so the shown value is the median of the
+// last few valid readings and moves toward it by at most 1 per reading (about 1 per second).
+const int HIST = 7;
+int hrHist[HIST], spHist[HIST], hrCount = 0, spCount = 0;
+
+int smooth(int shown, int *hist, int &count, int value) {
+  memmove(hist + 1, hist, (HIST - 1) * sizeof(int));
+  hist[0] = value;
+  if (count < HIST) count++;
+  if (count < 3) return shown;              // wait for a few readings before showing anything
+  int sorted[HIST];
+  memcpy(sorted, hist, count * sizeof(int));
+  std::sort(sorted, sorted + count);
+  int target = sorted[count / 2];
+  if (!shown) return target;
+  return shown + constrain(target - shown, -1, 1);
+}
+
 void setupPulse() {
   maxOk = pulse.begin(Wire, I2C_SPEED_FAST);
   if (!maxOk) { Serial.println("MAX30102 not found"); return; }
@@ -105,6 +124,7 @@ void readPulse() {
     if (ir < FINGER_IR) {                 // no finger: reset and report 0
       filled = sinceCalc = 0;
       heartRate = spo2 = 0;
+      hrCount = spCount = 0;
       continue;
     }
     if (filled < BUF) { irBuf[filled] = ir; redBuf[filled] = red; filled++; }
@@ -118,11 +138,11 @@ void readPulse() {
       int32_t s, hr; int8_t sValid, hrValid;
       maxim_heart_rate_and_oxygen_saturation(irBuf, BUF, redBuf, &s, &sValid, &hr, &hrValid);
       // keep only believable values; otherwise hold the last good ones for a moment
-      if (hrValid && hr >= 40 && hr <= 180) { heartRate = hr; lastGoodPulse = millis(); }
-      if (sValid && s >= 80 && s <= 100) spo2 = s;
+      if (hrValid && hr >= 40 && hr <= MAX_HR) { heartRate = smooth(heartRate, hrHist, hrCount, hr); lastGoodPulse = millis(); }
+      if (sValid && s >= 80 && s <= 100) spo2 = smooth(spo2, spHist, spCount, s);
     }
   }
-  if (millis() - lastGoodPulse > 10000) heartRate = spo2 = 0;   // nothing valid for 10 s
+  if (millis() - lastGoodPulse > 10000) { heartRate = spo2 = 0; hrCount = spCount = 0; }   // nothing valid for 10 s
 }
 
 // =====================================================================
@@ -142,7 +162,21 @@ void setupMotion() {
     Wire1.beginTransmission(addr);
     if (Wire1.endTransmission() == 0) { mpuAddr = addr; mpuOk = true; break; }
   }
-  if (!mpuOk) { Serial.println("MPU6050 not found"); return; }
+  if (!mpuOk) {
+    // say where it went instead, so a wiring mistake is easy to spot
+    Serial.println("MPU6050 not found on D32/D33");
+    for (uint8_t addr : {0x68, 0x69}) {
+      Wire.beginTransmission(addr);
+      if (Wire.endTransmission() == 0) Serial.printf("  ...but a device at 0x%02X answers on D21/D22: MPU wired to the wrong pins\n", addr);
+    }
+    Wire1.end(); Wire1.begin(MPU_SCL, MPU_SDA);   // try SDA and SCL the other way round
+    for (uint8_t addr : {0x68, 0x69}) {
+      Wire1.beginTransmission(addr);
+      if (Wire1.endTransmission() == 0) Serial.printf("  ...but it answers with SDA/SCL swapped (0x%02X): swap the D32 and D33 wires\n", addr);
+    }
+    Wire1.end(); Wire1.begin(MPU_SDA, MPU_SCL);
+    return;
+  }
   Wire1.beginTransmission(mpuAddr); Wire1.write(0x75); Wire1.endTransmission(false);
   Wire1.requestFrom(mpuAddr, (uint8_t)1);
   Serial.printf("MPU6050 at 0x%02X, chip ID 0x%02X\n", mpuAddr, Wire1.available() ? Wire1.read() : 0);
@@ -187,12 +221,20 @@ void readButton() {
   // so holding the button in a panic never cancels the SOS it just sent.
   // wasDown starts true so a button that is already down at start-up (or wired so it never opens)
   // has to be released first instead of raising an SOS by itself
-  static bool wasDown = true, alarmAtPress = false, done = false;
+  // A press while "HELP SENT" is on screen just closes that message.
+  static bool wasDown = true, alarmAtPress = false, helpAtPress = false, done = false;
   static unsigned long downAt = 0;
   bool down = digitalRead(SOS_PIN) == LOW;
-  if (down && !wasDown) { downAt = millis(); alarmAtPress = sosActive || fallActive; done = false; }
+  if (down && !wasDown) {
+    downAt = millis(); alarmAtPress = sosActive || fallActive; helpAtPress = millis() < helpUntil; done = false;
+  }
   if (down && !done) {
-    if (!alarmAtPress && millis() - downAt > 50) {   // 50 ms debounce
+    if (!alarmAtPress && helpAtPress && millis() - downAt > 50) {
+      helpUntil = 0;
+      done = true;
+      Serial.println("Help message closed");
+      drawOled();
+    } else if (!alarmAtPress && millis() - downAt > 50) {   // 50 ms debounce
       sosActive = true;
       helpUntil = 0;
       done = true;
@@ -227,11 +269,20 @@ void clearAlerts(const char *why) {
   drawOled();
 }
 
+// Dashboard pressed "Test fall alert": V5 = 1 raises the same alarm as a real fall
+BLYNK_WRITE(V5) {
+  if (param.asInt() != 1 || fallActive) return;
+  fallActive = true;
+  Serial.println("FALL TEST (from dashboard)");
+  sendNow();
+  drawOled();
+}
+
 // Dashboard pressed "Dispatch help": V10 = 1 (it also writes V5/V6 = 0)
 BLYNK_WRITE(V10) {
   if (param.asInt() != 1) return;
   clearAlerts("help dispatched");
-  helpUntil = millis() + 60000;   // tell the wearer help is coming, for a minute
+  helpUntil = millis() + 30000;   // tell the wearer help is coming, for 30 s (a button press closes it sooner)
   drawOled();
 }
 
@@ -282,7 +333,7 @@ void drawOled() {
     oled.fillRect(0, 12, 128, 52, SSD1306_WHITE);
     oled.setTextColor(SSD1306_BLACK);
     const char *title, *line1, *line2;
-    if (helpComing) { title = "HELP SENT"; line1 = "Help is on the way."; line2 = "Stay where you are."; }
+    if (helpComing) { title = "HELP SENT"; line1 = "Help is on the way."; line2 = "Press btn to close"; }
     else if (!Blynk.connected()) { title = sosActive ? "SOS" : "FALL"; line1 = "Sending... no signal"; line2 = "Keeps trying"; }
     else if (sosActive) { title = "SOS SENT"; line1 = "Control room alerted"; line2 = "Stay calm. Help soon"; }
     else { title = "FALL"; line1 = "Control room alerted"; line2 = "Hold btn 3s: I'm OK"; }
@@ -369,10 +420,19 @@ void setup() {
   dht.begin();
   Serial2.begin(9600, SERIAL_8N1, GPS_RX, GPS_TX);
 
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+    Serial.printf("WiFi disconnected, reason %d\n", info.wifi_sta_disconnected.reason);
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Blynk.config(BLYNK_AUTH_TOKEN, "blr1.blynk.cloud", 80);
   timer.setInterval(SEND_MS, report);
   timer.setInterval(1000, drawOled);
+  // auto-reconnect can give up (e.g. after the hotspot switches band), so start over every 15 s while offline
+  timer.setInterval(15000, []() {
+    if (WiFi.status() != WL_CONNECTED) { Serial.println("WiFi retry"); WiFi.disconnect(); WiFi.begin(WIFI_SSID, WIFI_PASS); }
+  });
 
   chirp(200);                      // start-up beep
   Serial.println("Smart Health Monitor started");
